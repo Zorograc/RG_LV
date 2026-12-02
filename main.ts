@@ -24,6 +24,13 @@ if (context === null) {
 const format = navigator.gpu.getPreferredCanvasFormat();
 context.configure({ device, format });
 
+const firstSceneTexture = device.createTexture({
+    size: [canvas.width, canvas.height],
+    format: format,
+    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING
+});
+const firstSceneTextureView = firstSceneTexture.createView();
+
 const vertices = new Float32Array([
   // positions   // texc  // normals
 
@@ -90,6 +97,18 @@ const indices = new Uint32Array([
   20, 22, 23,
 ]);
 
+
+const planeVertices = new Float32Array([
+    -1, -1, -1,    0, 0,    0, -1,  0,
+     1, -1, -1,    1, 0,    0, -1,  0,
+     1, -1,  1,    1, 1,    0, -1,  0,
+    -1, -1,  1,    0, 1,    0, -1,  0,
+]);
+const planeIndices = new Uint32Array([
+    0, 1, 2,
+    0, 2, 3,
+]);
+
 const viewMatrix = Mat4.fromTranslation(new Mat4(), [0, 0, -5]);
 
 const projectionMatrix = Mat4.perspectiveZO(new Mat4(), 1, 1, 0.01, 1000);
@@ -106,6 +125,19 @@ const indexBuffer = device.createBuffer({
   size: indices.byteLength,
   usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.INDEX
 });
+
+const planeVertexBuffer = device.createBuffer({
+    size: planeVertices.byteLength,
+    usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+});
+
+const planeIndexBuffer = device.createBuffer({
+    size: planeIndices.byteLength,
+    usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
+});
+
+device.queue.writeBuffer(planeIndexBuffer, 0, planeIndices);
+device.queue.writeBuffer(planeVertexBuffer, 0, planeVertices);
 
 const depthTexture = device.createTexture({
     size: [canvas.width, canvas.height],
@@ -188,6 +220,18 @@ const uniformBuffer = device.createBuffer({
   size: 192,
   usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
 });
+const planeUniformBuffer = device.createBuffer({
+  size: 192,
+  usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+});
+const planeBindGroup = device.createBindGroup({
+  layout: pipeline.getBindGroupLayout(0),
+  entries: [
+    { binding: 0, resource: { buffer: planeUniformBuffer } },
+    { binding: 1, resource: firstSceneTextureView },
+    { binding: 2, resource: sampler },
+  ],
+});
 
 device.queue.writeBuffer(uniformBuffer, 128, modelMatrix);
 
@@ -229,12 +273,16 @@ function degToRad(degrees: number): number {
 }
 
 function update() {
-  Mat4.fromRotationTranslationScale(
-    modelMatrix,
-    Quat.fromEuler(new Quat(), rotation[0], rotation[1], rotation[2]),
-    translation,
-    scale,
-  );
+  const planeModelMatrix = new Mat4()
+      .rotateX(-Math.PI / 2); 
+  const secondSceneMatrix = new Mat4()
+      .multiply(projectionMatrix)
+      .multiply(viewMatrix)
+      .multiply(planeModelMatrix);
+
+  device.queue.writeBuffer(planeUniformBuffer, 0, secondSceneMatrix);
+  device.queue.writeBuffer(planeUniformBuffer, 64, Mat4.create());
+  device.queue.writeBuffer(planeUniformBuffer, 128, Mat4.create());
 }
 
 function render() { // Upodabljamo
@@ -256,22 +304,21 @@ function render() { // Upodabljamo
 device.queue.writeBuffer(uniformBuffer, 0, matrix);
   const commandEncoder = device.createCommandEncoder();
   const renderPass = commandEncoder.beginRenderPass({
-    colorAttachments: [
+  colorAttachments: [
       {
-        view: context.getCurrentTexture().createView(),
-        loadOp: "clear",
-        clearValue: [0.7, 0.8, 0.9, 1],
-        storeOp: "store",
+          view: firstSceneTextureView, // Spremenjeno!
+          loadOp: "clear",
+          clearValue: [0.7, 0.8, 0.9, 1],
+          storeOp: "store",
       },
-    ],
-    depthStencilAttachment: {
-    view: depthTexture.createView(),
-    depthClearValue: 1,
-    depthLoadOp: 'clear',
-    depthStoreOp: 'discard',
-    }
-
-  });
+  ],
+  depthStencilAttachment: {
+      view: depthTexture.createView(),
+      depthClearValue: 1,
+      depthLoadOp: "clear",
+      depthStoreOp: "discard",
+  },
+});
   renderPass.setPipeline(pipeline);
   renderPass.setBindGroup(0, uniformBindGroup)
   renderPass.setVertexBuffer(0, vertexBuffer);
@@ -279,8 +326,34 @@ device.queue.writeBuffer(uniformBuffer, 0, matrix);
   renderPass.drawIndexed(36);
 
   renderPass.end();
+
+  const planeRenderPass = commandEncoder.beginRenderPass({
+      colorAttachments: [
+          {
+              view: context!.getCurrentTexture().createView(),
+              loadOp: "clear",
+              clearValue: [0.3, 0.8, 0.9, 1],
+              storeOp: "store",
+          },
+      ],
+      depthStencilAttachment: {
+          view: depthTexture.createView(),
+          depthClearValue: 1,
+          depthLoadOp: "clear",
+          depthStoreOp: "discard",
+      },
+  });
+  planeRenderPass.setPipeline(pipeline);
+  planeRenderPass.setVertexBuffer(0, planeVertexBuffer);
+  planeRenderPass.setIndexBuffer(planeIndexBuffer, "uint32");
+  planeRenderPass.setBindGroup(0, planeBindGroup);
+  planeRenderPass.drawIndexed(planeIndices.length);
+
+  planeRenderPass.end();
+
   const commandBuffer = commandEncoder.finish();
   device.queue.submit([commandBuffer]);
+
 }
 
 function frame() {
