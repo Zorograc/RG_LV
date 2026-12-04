@@ -1,5 +1,5 @@
 {
-  "name": "rg-typescript-predloga",
+  "name": "mipmaps",
   "version": "1.0.0",
   "description": "",
   "type": "module",
@@ -13,7 +13,6 @@
     "vite": "^8.3.5"
   },
   "dependencies": {
-    "gl-matrix": "^4.0.0-beta.2",
-    "lil-gui": "^0.21.0"
+    "gl-matrix": "^4.0.0-beta.2"
   }
 }
